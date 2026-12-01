@@ -131,5 +131,5 @@ export const contact = {
   phoneHref: "tel:+917439732996",
   location: "Kolkata, India",
   resume:
-    "https://drive.google.com/file/d/1s3IEJQvURW8O4kkMv26YBuYlTih7ZSSr/view?usp=sharing",
+    "https://drive.google.com/file/d/1EuygcVqHGJdFImDAFMKVHoFvj5u_TOh_/view?usp=sharing",
 };
