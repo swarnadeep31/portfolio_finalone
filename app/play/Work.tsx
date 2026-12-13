@@ -14,7 +14,7 @@ export default function Work() {
   const y = useSpring(useMotionValue(0), { stiffness: 300, damping: 30, mass: 0.5 });
 
   return (
-    <section id="work" className="py-[22vh]" onPointerMove={(e) => { x.set(e.clientX); y.set(e.clientY); }}>
+    <section id="work" className="pt-[10vh] pb-[18vh]" onPointerMove={(e) => { x.set(e.clientX); y.set(e.clientY); }}>
       <div className="container-page">
         <div className="grid grid-cols-12 border-b px-4 pb-3 font-mono text-[11px] text-muted uppercase md:px-8">
           <span className="col-span-2 md:col-span-1">No.</span>
