@@ -59,10 +59,12 @@ export default function TypePlay() {
       canvas.width = W * dpr;
       canvas.height = H * dpr;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      // Size letters so the intro name fills the column on one line
+      // Size letters so the intro name fits the column on one line. Measure
+      // it letter by letter, exactly as typeChar places it (advance + 4% gap),
+      // and leave 4% spare so rounding can never wrap the last letter.
       sctx.font = `600 100px ${fontFamily}`;
-      const nameWidth = sctx.measureText(INTRO).width + INTRO.length * 4;
-      size = Math.max(40, Math.min(200, (column() * 100) / nameWidth));
+      const nameWidth = [...INTRO].reduce((w, ch) => w + Math.max(32, sctx.measureText(ch).width) + 4, 0);
+      size = Math.max(24, Math.min(200, (column() * 0.96 * 100) / nameWidth));
       cell = Math.max(4, Math.round(size / 26));
     };
     layout();
