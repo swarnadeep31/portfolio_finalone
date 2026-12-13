@@ -8,8 +8,9 @@ import { INSTRUMENTS, synth } from "./synth";
    that assembles on screen and plays a note.
 -------------------------------------------------- */
 
-type Dot = { x: number; y: number; tx: number; ty: number; vx: number; vy: number };
-type Glyph = { dots: Dot[]; born: number; dying: number | null };
+type Dot = { x: number; y: number; tx: number; ty: number; vx: number; vy: number; rx: number };
+// A glyph belongs to a line; `start` is its x within that line, before centring
+type Glyph = { dots: Dot[]; born: number; dying: number | null; line: number; start: number; y: number };
 
 // 4×4 ordered-dither matrix: decides which cells of a soft edge get a dot
 const BAYER = [0, 8, 2, 10, 12, 4, 14, 6, 3, 11, 1, 9, 15, 7, 13, 5].map((v) => (v + 0.5) / 16);
@@ -35,12 +36,20 @@ export default function TypePlay() {
     let H = 0;
     let size = 160; // glyph height in px
     let cell = 6; // dot pitch
-    let cursor = { x: 0, y: 0 };
-
+    // Typing position: which line, how wide it is so far, and its top edge
+    let line = 0;
+    let lineW = 0;
+    let lineY = 0;
+    let caretX = 0;
 
     const sampler = document.createElement("canvas");
     const sctx = sampler.getContext("2d", { willReadFrequently: true })!;
     const fontFamily = getComputedStyle(document.body).fontFamily;
+
+    /* Text lives in the same centred column as the rest of the page
+       (container-page: max 1280px with 20/32px side padding) */
+    const column = () => Math.min(W, 1280) - 2 * (W >= 768 ? 32 : 20);
+    const left = () => (W - column()) / 2;
 
     const layout = () => {
       const r = wrap.getBoundingClientRect();
@@ -50,22 +59,45 @@ export default function TypePlay() {
       canvas.width = W * dpr;
       canvas.height = H * dpr;
       ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
-      // Size letters so the intro name fills one line
+      // Size letters so the intro name fills the column on one line
       sctx.font = `600 100px ${fontFamily}`;
       const nameWidth = sctx.measureText(INTRO).width + INTRO.length * 4;
-      size = Math.max(44, Math.min(200, ((W - 2 * Math.max(16, W * 0.04)) * 100) / nameWidth));
+      size = Math.max(40, Math.min(200, (column() * 100) / nameWidth));
       cell = Math.max(4, Math.round(size / 26));
     };
     layout();
-    const ro = new ResizeObserver(layout);
-    ro.observe(wrap);
 
-    const margin = () => Math.max(16, W * 0.04);
-    const resetCursor = () => (cursor = { x: margin(), y: Math.max(20, H * 0.5 - size * 0.55) });
-    resetCursor();
+    const lineTop = () => Math.max(20, H * 0.5 - size * 0.55);
+
+    /* Centre every line: each dot's target is its x within the line plus
+       that line's offset, so lines glide back to centre as they change */
+    const centre = () => {
+      const widths = new Map<number, number>();
+      for (const g of glyphs) {
+        if (g.dying !== null) continue;
+        const end = Math.max(...g.dots.map((d) => d.rx), g.start);
+        widths.set(g.line, Math.max(widths.get(g.line) ?? 0, end));
+      }
+      widths.set(line, Math.max(widths.get(line) ?? 0, lineW));
+      for (const g of glyphs) {
+        if (g.dying !== null) continue;
+        const off = left() + Math.max(0, (column() - (widths.get(g.line) ?? 0)) / 2);
+        for (const d of g.dots) d.tx = d.rx + off;
+      }
+      caretX = left() + Math.max(0, (column() - lineW) / 2) + lineW;
+    };
+
+    const resetCursor = () => {
+      line += 1;
+      lineW = 0;
+      lineY = lineTop();
+      centre();
+    };
+    lineY = lineTop();
+    centre();
 
     /* Rasterise one character into dot targets */
-    const makeGlyph = (ch: string, ox: number, oy: number, settle: boolean) => {
+    const makeGlyph = (ch: string, start: number, oy: number, settle: boolean): Glyph => {
       const w = Math.ceil(size * 0.9);
       const h = Math.ceil(size * 1.1);
       sampler.width = w;
@@ -77,20 +109,22 @@ export default function TypePlay() {
       sctx.fillText(ch, 0, size * 0.05);
       const data = sctx.getImageData(0, 0, w, h).data;
       const dots: Dot[] = [];
+      const off = left() + Math.max(0, (column() - lineW) / 2);
       for (let y = 0; y < h; y += cell) {
         for (let x = 0; x < w; x += cell) {
           const a = data[(y * w + x) * 4 + 3] / 255;
           const threshold = BAYER[((y / cell) % 4) * 4 + ((x / cell) % 4)];
           if (a > threshold) {
-            const tx = ox + x;
+            const rx = start + x;
+            const tx = rx + off;
             const ty = oy + y;
             const ang = Math.random() * Math.PI * 2;
             const spread = settle ? 0 : 60 + Math.random() * 140;
-            dots.push({ x: tx + Math.cos(ang) * spread, y: ty + Math.sin(ang) * spread, tx, ty, vx: 0, vy: 0 });
+            dots.push({ x: tx + Math.cos(ang) * spread, y: ty + Math.sin(ang) * spread, tx, ty, vx: 0, vy: 0, rx });
           }
         }
       }
-      return { dots, born: performance.now(), dying: null } as Glyph;
+      return { dots, born: performance.now(), dying: null, line, start, y: oy };
     };
 
     const advance = (ch: string) => {
@@ -100,35 +134,43 @@ export default function TypePlay() {
 
     const typeChar = (ch: string, settle = false) => {
       if (ch === " ") {
-        cursor.x += size * 0.35;
+        lineW += size * 0.35;
+        centre();
         return;
       }
       const adv = advance(ch);
-      if (cursor.x + adv > W - margin()) newLine();
-      glyphs.push(makeGlyph(ch, cursor.x, cursor.y, settle));
-      cursor.x += adv + size * 0.04;
+      if (lineW > 0 && lineW + adv > column()) newLine();
+      glyphs.push(makeGlyph(ch, lineW, lineY, settle));
+      lineW += adv + size * 0.04;
+      centre();
     };
 
     const newLine = () => {
-      cursor.x = margin();
-      cursor.y += size * 1.05;
-      if (cursor.y + size > H) {
+      line += 1;
+      lineW = 0;
+      lineY += size * 1.05;
+      if (lineY + size > H) {
         // Push everything up a line; the top line crumbles away
         const lift = size * 1.05;
-        cursor.y -= lift;
+        lineY -= lift;
         for (const g of glyphs) {
+          g.y -= lift;
           for (const d of g.dots) d.ty -= lift;
           if (g.dots.some((d) => d.ty < 0) && g.dying === null) g.dying = performance.now();
         }
       }
+      centre();
     };
 
     const backspace = () => {
       const g = [...glyphs].reverse().find((x) => x.dying === null);
       if (!g) return;
       g.dying = performance.now();
-      const minX = Math.min(...g.dots.map((d) => d.tx));
-      cursor.x = Math.max(margin(), minX);
+      // Deleting into the previous line continues typing there
+      line = g.line;
+      lineY = g.y;
+      lineW = g.start;
+      centre();
     };
 
     const clearAll = () => {
@@ -136,6 +178,12 @@ export default function TypePlay() {
       for (const g of glyphs) if (g.dying === null) g.dying = now;
       resetCursor();
     };
+
+    const ro = new ResizeObserver(() => {
+      layout();
+      centre();
+    });
+    ro.observe(wrap);
 
     /* Intro: the name types itself in, silently */
     let introTimer = 0;
@@ -266,7 +314,7 @@ export default function TypePlay() {
       ctx.globalAlpha = 1;
 
       // Blinking caret
-      if (Math.floor(now / 530) % 2 === 0) ctx.fillRect(cursor.x, cursor.y + size * 0.1, Math.max(3, cell * 0.8), size * 0.85);
+      if (Math.floor(now / 530) % 2 === 0) ctx.fillRect(caretX, lineY + size * 0.12, Math.max(2, cell * 0.5), size * 0.8);
 
       raf = requestAnimationFrame(loop);
     };
